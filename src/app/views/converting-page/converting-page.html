@@ -1,0 +1,132 @@
+<div class="converting-page">
+  <div class="container">
+    <header class="page-header">
+      <h1 class="title">
+        <span class="title-icon">⚡</span>
+        Convert Your Documents
+      </h1>
+      <p class="subtitle">Fast, secure, and easy file conversion</p>
+    </header>
+
+    <div class="converter-wrapper">
+      <!-- Step 1: File Upload -->
+      <section class="step" [class.completed]="selectedFile">
+        <div class="step-header">
+          <span class="step-number">1</span>
+          <h2>Upload File</h2>
+        </div>
+        
+        <div class="step-content" *ngIf="!selectedFile">
+          <app-file-drop-box 
+            (fileSelected)="onFileSelected($event)"
+            [maxSize]="524288000">
+          </app-file-drop-box>
+        </div>
+
+        <div class="file-preview" *ngIf="selectedFile">
+          <div class="file-card">
+            <div class="file-icon">📄</div>
+            <div class="file-details">
+              <h3 class="file-name">{{ selectedFile.name }}</h3>
+              <p class="file-size">{{ getFileSize(selectedFile.size) }}</p>
+            </div>
+            <button class="remove-button" (click)="reset()" title="Remove file">
+              ✕
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 2: Format Selection -->
+      <section class="step" [class.disabled]="!selectedFile" [class.completed]="selectedFormat">
+        <div class="step-header">
+          <span class="step-number">2</span>
+          <h2>Select Format</h2>
+        </div>
+        
+        <div class="step-content" *ngIf="selectedFile">
+          <div class="format-categories">
+            <div class="category" *ngFor="let category of categorizedFormats">
+              <h3 class="category-title">{{ category[0] }}</h3>
+              <div class="format-grid">
+                <button 
+                  *ngFor="let format of category[1]"
+                  class="format-card"
+                  [class.selected]="selectedFormat === format.id"
+                  (click)="onFormatSelect(format.id)">
+                  <span class="format-icon">{{ format.icon }}</span>
+                  <span class="format-name">{{ format.name }}</span>
+                  <span class="format-ext">{{ format.extension }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 3: Convert -->
+      <section class="step" [class.disabled]="!selectedFile || !selectedFormat">
+        <div class="step-header">
+          <span class="step-number">3</span>
+          <h2>Convert</h2>
+        </div>
+        
+        <div class="step-content" *ngIf="selectedFile && selectedFormat">
+          <div class="convert-actions">
+            <button 
+              class="convert-button"
+              (click)="convertFile()"
+              [disabled]="isConverting"
+              *ngIf="!convertedFileUrl">
+              <span *ngIf="!isConverting">🚀 Start Conversion</span>
+              <span *ngIf="isConverting">Converting...</span>
+            </button>
+
+            <div class="progress-bar" *ngIf="isConverting">
+              <div class="progress-fill" [style.width.%]="conversionProgress"></div>
+              <span class="progress-text">{{ conversionProgress }}%</span>
+            </div>
+
+            <div class="success-message" *ngIf="convertedFileUrl">
+              <div class="success-icon">✓</div>
+              <h3>Conversion Complete!</h3>
+              <p>Your file is ready to download</p>
+              <div class="download-actions">
+                <button class="download-button" (click)="downloadFile()">
+                  ⬇️ Download {{ convertedFileName }}
+                </button>
+                <button class="new-conversion-button" (click)="reset()">
+                  Convert Another File
+                </button>
+              </div>
+            </div>
+
+            <div class="error-box" *ngIf="errorMessage">
+              <span class="error-icon">⚠️</span>
+              {{ errorMessage }}
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Features Section -->
+    <div class="features">
+      <div class="feature">
+        <div class="feature-icon">🔒</div>
+        <h3>Secure</h3>
+        <p>Your files are protected</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon">⚡</div>
+        <h3>Fast</h3>
+        <p>Quick conversions</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon">🎯</div>
+        <h3>Accurate</h3>
+        <p>High-quality results</p>
+      </div>
+    </div>
+  </div>
+</div>

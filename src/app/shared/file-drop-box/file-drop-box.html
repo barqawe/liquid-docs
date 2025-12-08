@@ -1,0 +1,24 @@
+<div class="drop-box"
+     [class.dragging]="isDragging"
+     (dragover)="onDragOver($event)"
+     (dragleave)="onDragLeave($event)"
+     (drop)="onDrop($event)">
+  
+  <div class="drop-box-content">
+    <div class="icon">📁</div>
+    <h3>Drag & Drop Your File Here</h3>
+    <p class="or-text">or</p>
+    <label class="browse-button">
+      <input type="file" 
+             [accept]="acceptedTypes" 
+             (change)="onFileSelected($event)"
+             hidden>
+      <span>Browse Files</span>
+    </label>
+    <p class="file-info">Maximum file size: {{ maxSize / (1024 * 1024) }}MB</p>
+    
+    <div class="error-message" *ngIf="errorMessage">
+      {{ errorMessage }}
+    </div>
+  </div>
+</div>

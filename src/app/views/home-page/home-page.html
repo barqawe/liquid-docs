@@ -1,0 +1,38 @@
+<div class="home-container">
+  <div class="liquid-background">
+    <div class="liquid-wave wave1"></div>
+    <div class="liquid-wave wave2"></div>
+    <div class="liquid-wave wave3"></div>
+  </div>
+  
+  <div class="content">
+    <div class="logo-container">
+      <h1 class="title">
+        <span class="word liquid" *ngFor="let word of titleWords; let i = index" 
+              [style.animation-delay.s]="i * 0.15">
+          <span class="letter" *ngFor="let letter of word; let j = index"
+                [style.animation-delay.s]="(i * 0.15) + (j * 0.05)">
+            {{letter}}
+          </span>
+        </span>
+      </h1>
+      <div class="tagline">
+        <span class="tagline-text">Transform Your Documents Seamlessly</span>
+      </div>
+    </div>
+    
+    <div class="cta-container">
+      <button class="cta-button" routerLink="/convert">
+        <span>Get Started</span>
+        <div class="ripple"></div>
+      </button>
+    </div>
+  </div>
+  
+  <div class="floating-particles">
+    <div class="particle" *ngFor="let p of particles" 
+         [style.left.%]="p.x" 
+         [style.animation-delay.s]="p.delay"
+         [style.animation-duration.s]="p.duration"></div>
+  </div>
+</div>
