@@ -132,6 +132,8 @@ export class FileConversionService {
 
       const sourceFormat = this.getFormatId(file.name);
 
+      console.log('Converting from', sourceFormat, 'to', targetFormat);
+
       // Route to appropriate conversion method
       if (this.isImageFormat(sourceFormat) && targetFormat === 'pdf') {
         return await this.imageToPdf(file, newFileName);
@@ -178,7 +180,17 @@ export class FileConversionService {
         return await this.csvToXlsx(file, newFileName);
       } else if (sourceFormat === 'csv' && targetFormat === 'html') {
         return await this.csvToHtml(file, newFileName);
-      } else if ((sourceFormat === 'txt' || sourceFormat === 'md' || sourceFormat === 'html') && targetFormat === 'pdf') {
+      }
+      
+      // Presentation conversions
+      else if (['pptx', 'ppt', 'odp'].includes(sourceFormat) && targetFormat === 'pdf') {
+        return await this.presentationToPdf(file, sourceFormat, newFileName);
+      } else if (['pptx', 'ppt', 'odp'].includes(sourceFormat) && targetFormat === 'txt') {
+        return await this.presentationToText(file, sourceFormat, newFileName);
+      }
+      
+      // Text conversions
+      else if ((sourceFormat === 'txt' || sourceFormat === 'md' || sourceFormat === 'html') && targetFormat === 'pdf') {
         return await this.textToPdf(file, sourceFormat, newFileName);
       } else if ((sourceFormat === 'txt' || sourceFormat === 'md' || sourceFormat === 'html') && targetFormat === 'docx') {
         return await this.textToDocx(file, sourceFormat, newFileName);
@@ -292,26 +304,63 @@ export class FileConversionService {
 
   private async pdfToDocx(file: File, targetFormat: string, newFileName: string): Promise<ConversionResult> {
     try {
-      // Extract text from PDF first
+      // Extract text with layout information from PDF
       const arrayBuffer = await file.arrayBuffer();
       
       if (!arrayBuffer || arrayBuffer.byteLength === 0) {
         throw new Error('PDF file appears to be empty');
       }
       
-      let fullText = '';
+      let structuredContent: { text: string; fontSize: number; isBold: boolean }[] = [];
       
       try {
         const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
         const pdf = await loadingTask.promise;
         
+        // Extract text with formatting information
         for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
           const page = await pdf.getPage(pageNum);
           const textContent = await page.getTextContent();
-          const pageText = textContent.items
-            .map((item: any) => item.str)
-            .join(' ');
-          fullText += pageText + '\n\n';
+          
+          // Group text items by line and detect formatting
+          let currentLine = '';
+          let currentFontSize = 12;
+          let isBold = false;
+          
+          textContent.items.forEach((item: any, index: number) => {
+            const text = item.str;
+            const fontSize = item.transform ? item.transform[0] : 12;
+            const fontName = item.fontName || '';
+            const bold = fontName.toLowerCase().includes('bold');
+            
+            // Detect line breaks
+            const nextItem: any = textContent.items[index + 1];
+            const isLineBreak = !nextItem || 
+                               (nextItem.transform && item.transform && 
+                                Math.abs(nextItem.transform[5] - item.transform[5]) > 5);
+            
+            currentLine += text;
+            currentFontSize = Math.max(currentFontSize, fontSize);
+            isBold = isBold || bold;
+            
+            if (isLineBreak && currentLine.trim()) {
+              structuredContent.push({
+                text: currentLine.trim(),
+                fontSize: currentFontSize,
+                isBold: isBold
+              });
+              currentLine = '';
+              currentFontSize = 12;
+              isBold = false;
+            } else if (!isLineBreak) {
+              currentLine += ' ';
+            }
+          });
+          
+          // Add page break
+          if (pageNum < pdf.numPages) {
+            structuredContent.push({ text: '', fontSize: 12, isBold: false });
+          }
         }
       } catch (pdfError) {
         throw new Error('Invalid or corrupted PDF file. Please ensure the PDF is not password-protected and is not corrupted.');
@@ -319,13 +368,31 @@ export class FileConversionService {
 
       // Convert to target format
       if (targetFormat === 'docx') {
-        // Create DOCX using docx library
-        const paragraphs = fullText.split('\n').map(line => 
-          new Paragraph({
-            children: [new TextRun(line || ' ')],
-            spacing: { after: 200 }
-          })
-        );
+        // Create DOCX with formatting preservation
+        const paragraphs = structuredContent.map(item => {
+          if (!item.text) {
+            return new Paragraph({ spacing: { after: 200 } });
+          }
+          
+          // Detect if this is likely a heading based on font size
+          const isHeading = item.fontSize > 16;
+          const isSubheading = item.fontSize > 13 && item.fontSize <= 16;
+          
+          return new Paragraph({
+            children: [
+              new TextRun({
+                text: item.text,
+                bold: item.isBold || isHeading || isSubheading,
+                size: Math.round(item.fontSize * 2), // Convert to half-points
+              })
+            ],
+            spacing: { 
+              after: isHeading ? 300 : (isSubheading ? 250 : 200),
+              before: isHeading ? 300 : (isSubheading ? 200 : 0)
+            },
+            heading: isHeading ? 'Heading1' : (isSubheading ? 'Heading2' : undefined)
+          });
+        });
 
         const doc = new Document({
           sections: [{
@@ -343,13 +410,24 @@ export class FileConversionService {
           fileName: newFileName
         };
       } else if (targetFormat === 'rtf') {
-        // Create basic RTF
-        const rtfContent = `{\\rtf1\\ansi\\deff0
-{\\fonttbl{\\f0\\fnil\\fcharset0 Arial;}}
-{\\colortbl;\\red0\\green0\\blue0;}
-\\f0\\fs24
-${fullText.replace(/\n/g, '\\par\n')}
-}`;
+        // Create RTF with formatting preservation
+        let rtfContent = `{\\rtf1\\ansi\\deff0\n{\\fonttbl{\\f0\\fnil\\fcharset0 Arial;}}\n{\\colortbl;\\red0\\green0\\blue0;}\n`;
+        
+        structuredContent.forEach(item => {
+          if (!item.text) {
+            rtfContent += '\\par\n';
+            return;
+          }
+          
+          const fontSize = Math.round(item.fontSize * 2); // RTF uses half-points
+          rtfContent += `\\f0\\fs${fontSize}`;
+          if (item.isBold) rtfContent += '\\b ';
+          rtfContent += item.text.replace(/\n/g, '\\par\n') + '\\par\n';
+          if (item.isBold) rtfContent += '\\b0 ';
+        });
+        
+        rtfContent += '}';
+        
         const blob = new Blob([rtfContent], { type: 'application/rtf' });
         const url = URL.createObjectURL(blob);
         return {
@@ -615,12 +693,14 @@ ${fullText.replace(/\n/g, '\\par\n')}
           throw new Error('Cannot extract text from this file. Please convert it to DOCX format using Microsoft Word: Open in Word → File → Save As → DOCX');
         }
       } else {
-        // Valid DOCX file, use mammoth
-        const result = await mammoth.extractRawText({ arrayBuffer: arrayBuffer });
-        textContent = result.value;
+        // Valid DOCX file, use mammoth to convert to HTML first (preserves formatting)
+        const htmlResult = await mammoth.convertToHtml({ arrayBuffer: arrayBuffer });
+        
+        // Convert HTML to PDF with formatting
+        return await this.htmlToPdfWithFormatting(htmlResult.value, newFileName);
       }
       
-      // Create PDF with proper settings
+      // Fallback: Create simple PDF from text
       const doc = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
@@ -658,6 +738,93 @@ ${fullText.replace(/\n/g, '\\par\n')}
     } catch (error) {
       throw new Error('Failed to convert DOCX to PDF: ' + (error as Error).message);
     }
+  }
+
+  private async htmlToPdfWithFormatting(htmlContent: string, fileName: string): Promise<ConversionResult> {
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4'
+    });
+    
+    // Create temporary element to parse HTML
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = htmlContent;
+    tempDiv.style.fontFamily = 'Arial, sans-serif';
+    tempDiv.style.fontSize = '12pt';
+    tempDiv.style.lineHeight = '1.5';
+    document.body.appendChild(tempDiv);
+    
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 20;
+    const maxWidth = pageWidth - 2 * margin;
+    let y = margin;
+    
+    // Process each element with formatting
+    const processElement = (element: Element) => {
+      const text = element.textContent?.trim() || '';
+      if (!text) return;
+      
+      let fontSize = 12;
+      let lineHeight = 7;
+      let isBold = false;
+      
+      // Detect element type and apply formatting
+      const tagName = element.tagName.toLowerCase();
+      if (tagName === 'h1') {
+        fontSize = 20;
+        lineHeight = 12;
+        isBold = true;
+        y += 5; // Extra space before heading
+      } else if (tagName === 'h2') {
+        fontSize = 16;
+        lineHeight = 10;
+        isBold = true;
+        y += 4;
+      } else if (tagName === 'h3') {
+        fontSize = 14;
+        lineHeight = 8;
+        isBold = true;
+        y += 3;
+      } else if (element.querySelector('strong, b') || tagName === 'strong' || tagName === 'b') {
+        isBold = true;
+      }
+      
+      doc.setFont('helvetica', isBold ? 'bold' : 'normal');
+      doc.setFontSize(fontSize);
+      
+      const lines = doc.splitTextToSize(text, maxWidth);
+      
+      // Check if we need a new page
+      if (y + (lines.length * lineHeight) > pageHeight - margin) {
+        doc.addPage();
+        y = margin;
+      }
+      
+      // Add the text
+      lines.forEach((line: string) => {
+        doc.text(line, margin, y);
+        y += lineHeight;
+      });
+      
+      // Add spacing after element
+      y += 3;
+    };
+    
+    // Process all child elements
+    Array.from(tempDiv.children).forEach(processElement);
+    
+    document.body.removeChild(tempDiv);
+
+    const pdfBlob = doc.output('blob');
+    const url = URL.createObjectURL(pdfBlob);
+
+    return {
+      success: true,
+      downloadUrl: url,
+      fileName
+    };
   }
 
   private async docxToRtf(file: File, newFileName: string): Promise<ConversionResult> {
@@ -991,6 +1158,111 @@ ${result.value.replace(/\n/g, '\\par\n')}
       };
     } catch (error) {
       throw new Error('Failed to convert CSV to HTML: ' + (error as Error).message);
+    }
+  }
+
+  // ============= Presentation Conversions =============
+
+  private async presentationToPdf(file: File, sourceFormat: string, newFileName: string): Promise<ConversionResult> {
+    try {
+      // Extract text from presentation first
+      const text = await this.extractPresentationText(file, sourceFormat);
+      
+      // Create PDF with the extracted text
+      const doc = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4'
+      });
+      
+      const pageWidth = doc.internal.pageSize.getWidth();
+      const pageHeight = doc.internal.pageSize.getHeight();
+      const margin = 20;
+      const maxWidth = pageWidth - 2 * margin;
+      const lineHeight = 7;
+      const fontSize = 12;
+      
+      doc.setFontSize(fontSize);
+      const lines = doc.splitTextToSize(text, maxWidth);
+      let y = margin;
+
+      for (let i = 0; i < lines.length; i++) {
+        if (y + lineHeight > pageHeight - margin) {
+          doc.addPage();
+          y = margin;
+        }
+        doc.text(lines[i], margin, y);
+        y += lineHeight;
+      }
+
+      const pdfBlob = doc.output('blob');
+      const url = URL.createObjectURL(pdfBlob);
+
+      return {
+        success: true,
+        downloadUrl: url,
+        fileName: newFileName
+      };
+    } catch (error) {
+      throw new Error('Failed to convert presentation to PDF: ' + (error as Error).message);
+    }
+  }
+
+  private async presentationToText(file: File, sourceFormat: string, newFileName: string): Promise<ConversionResult> {
+    try {
+      const text = await this.extractPresentationText(file, sourceFormat);
+      const blob = new Blob([text], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+
+      return {
+        success: true,
+        downloadUrl: url,
+        fileName: newFileName
+      };
+    } catch (error) {
+      throw new Error('Failed to convert presentation to text: ' + (error as Error).message);
+    }
+  }
+
+  private async extractPresentationText(file: File, sourceFormat: string): Promise<string> {
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      
+      // For PPTX/ODP (ZIP-based formats), try to extract text from XML
+      const uint8Array = new Uint8Array(arrayBuffer);
+      const isPKZip = uint8Array[0] === 0x50 && uint8Array[1] === 0x4B;
+      
+      if (isPKZip) {
+        // Simple text extraction from ZIP-based presentation
+        const decoder = new TextDecoder('utf-8', { fatal: false });
+        const content = decoder.decode(arrayBuffer);
+        
+        // Extract text between XML tags (simple approach)
+        const textMatches = content.match(/>([^<]+)</g);
+        if (textMatches) {
+          const extractedText = textMatches
+            .map(match => match.substring(1, match.length - 1))
+            .filter(text => text.trim().length > 0 && !text.includes('<?xml') && !text.includes('xmlns'))
+            .join('\n');
+          
+          return extractedText || 'No text content found in presentation.';
+        }
+      }
+      
+      // Fallback: try to extract readable text
+      const decoder = new TextDecoder('utf-8', { fatal: false });
+      const rawText = decoder.decode(arrayBuffer);
+      const cleanText = rawText
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, '')
+        .replace(/[^\x20-\x7E\n\r\t]/g, '')
+        .split('\n')
+        .filter(line => line.trim().length > 5)
+        .join('\n')
+        .trim();
+      
+      return cleanText || 'Unable to extract text from presentation.';
+    } catch (error) {
+      throw new Error('Failed to extract text from presentation: ' + (error as Error).message);
     }
   }
 
